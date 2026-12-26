@@ -1,0 +1,98 @@
+setup: alice (officer, Bank A) sends 100 to bankB: accepted by proxy, mined, status=success
+
+=== T1. What a caller with no login gets ===
+-- discloseBytecode=false, discloseErc20TotalSupply=false
+GET public-check/bytecode-disclosure: {"authorized":false}
+GET public-check/supply-disclosure: {"authorized":false}
+eth_chainId: OK 0x1ca3
+eth_blockNumber: OK 0x9
+eth_getCode: ERROR -32090 Authentication required: send an X-API-Key header or a session token
+eth_call totalSupply(): ERROR -32090 Authentication required: send an X-API-Key header or a session token
+eth_call balanceOf(alice): ERROR -32090 Authentication required: send an X-API-Key header or a session token
+eth_getBalance: ERROR -32090 Authentication required: send an X-API-Key header or a session token
+eth_getTransactionByHash: ERROR -32090 Authentication required: send an X-API-Key header or a session token
+eth_getTransactionReceipt: ERROR -32090 Authentication required: send an X-API-Key header or a session token
+eth_getLogs: ERROR -32090 Authentication required: send an X-API-Key header or a session token
+eth_getBlockByNumber: ERROR -32090 Authentication required: send an X-API-Key header or a session token
+prividium_tokenSupplyDisclosure: ERROR -32601 Method prividium_tokenSupplyDisclosure not found
+-- discloseBytecode=true, discloseErc20TotalSupply=true
+GET public-check/bytecode-disclosure: {"authorized":true}
+GET public-check/supply-disclosure: {"authorized":true}
+eth_chainId: OK 0x1ca3
+eth_blockNumber: OK 0x9
+eth_getCode: ERROR -32090 Authentication required: send an X-API-Key header or a session token
+eth_call totalSupply(): ERROR -32090 Authentication required: send an X-API-Key header or a session token
+eth_call balanceOf(alice): ERROR -32090 Authentication required: send an X-API-Key header or a session token
+eth_getBalance: ERROR -32090 Authentication required: send an X-API-Key header or a session token
+eth_getTransactionByHash: ERROR -32090 Authentication required: send an X-API-Key header or a session token
+eth_getTransactionReceipt: ERROR -32090 Authentication required: send an X-API-Key header or a session token
+eth_getLogs: ERROR -32090 Authentication required: send an X-API-Key header or a session token
+eth_getBlockByNumber: ERROR -32090 Authentication required: send an X-API-Key header or a session token
+prividium_tokenSupplyDisclosure: ERROR -32601 Method prividium_tokenSupplyDisclosure not found
+
+=== T2. Backend API keys ===
+valid key, empty IP whitelist: HTTP 401 {"code":"UNAUTHORIZED_ERROR","message":"API key rejected"}
+valid key, whitelist = 203.0.113.9 (caller is 127.0.0.1): HTTP 401 {"code":"UNAUTHORIZED_ERROR","message":"API key rejected"}
+valid key, whitelist = 127.0.0.1: HTTP 200 {"name":"orgrpc"}
+20 requests with a wrong key; last answer: HTTP 401 {"code":"UNAUTHORIZED_ERROR","message":"API key rejected"}
+failed-API-key rows added to audit_logs: 1
+api-key.auth-failure.invalid-key {"reason": "not_found_or_inactive", "clientIp": "127.0.0.1", "keyPrefix": "priv_sk_kF93", "requestPath": "/api/m2m-app-queries/me", "resourceType": "api-key", "requestMethod": "GET"}
+-- key with no system permission
+balanceOf(alice), from=alice (a user of the linked org): ERROR -32001 Forbidden
+balanceOf(bankB), from=alice: ERROR -32001 Forbidden
+balanceOf(mallory), from=mallory (no linked org): ERROR -32001 Forbidden
+eth_getTransactionByHash (alice -> bankB): OK null
+eth_getLogs (all Cash events): OK 0 events
+GET /api/audit-logs with this key: HTTP 401
+-- key with org_rpc_access
+balanceOf(alice), from=alice (a user of the linked org): OK 0x00000000000000000000000000000000000000193e5939a08ce9dbd47fffff9c
+balanceOf(bankB), from=alice: OK 0x0000000000000000000000000000000000000000000000000000000000000064
+balanceOf(mallory), from=mallory (no linked org): ERROR -32001 Forbidden
+eth_getTransactionByHash (alice -> bankB): OK {"hash":"0x38a6268282620647294993c2d246d44942eeee2aea73863832ed51400f20b318","from":"0xD29789CC2ddD8bAfbeC601d70F6524370A8f082f","to":"0x428209297327a1B1A40c0278b42e41003ca7ce41","input":"0xa9059cbb0000000000000000000000008a035521…
+eth_getLogs (all Cash events): OK 0 events
+GET /api/audit-logs with this key: HTTP 401
+-- key with full_read_access
+balanceOf(alice), from=alice (a user of the linked org): ERROR -32001 Forbidden
+balanceOf(bankB), from=alice: ERROR -32001 Forbidden
+balanceOf(mallory), from=mallory (no linked org): ERROR -32001 Forbidden
+eth_getTransactionByHash (alice -> bankB): OK {"hash":"0x38a6268282620647294993c2d246d44942eeee2aea73863832ed51400f20b318","from":"0xD29789CC2ddD8bAfbeC601d70F6524370A8f082f","to":"0x428209297327a1B1A40c0278b42e41003ca7ce41","input":"0xa9059cbb0000000000000000000000008a035521…
+eth_getLogs (all Cash events): OK 3 events
+GET /api/audit-logs with this key: HTTP 401
+eth_call from=alice with no key and no login: ERROR -32090 Authentication required: send an X-API-Key header or a session token
+org_rpc_access key after revocation: HTTP 401 {"code":"UNAUTHORIZED_ERROR","message":"API key rejected"}
+
+=== T3. Can a rule limit the amount? ===
+update rule with extra fields maxAmount and max=1000000: HTTP 400 {"code":"INVALID_INPUT_ERROR","message":"\"checkRole\" should define roles but no argumentRestrictions"}
+officer sends 1e30 on Cash after that update: accepted by proxy, mined, status=success
+rule = role AND restrict argument 1 (the uint256 amount): HTTP 200 {"ruleType":"checkRoleAndRestrictArgument","argumentRestrictions":[{"argumentIndex":1}]}
+officer sends 1 under that rule: ERROR -32001 Forbidden
+CappedCash, officer sends 1000000 (= cap): accepted by proxy, mined, status=success
+CappedCash, officer sends 1000001: accepted by proxy, mined, status=reverted
+
+=== T4. Can the database operator change a rule or the record? ===
+user_roles columns: user_id,created_at,updated_at,role_id
+mallory (no role) transfers: ERROR -32001 Forbidden
+
+4a. role granted with SQL, bypassing the API
+mallory transfers: accepted by proxy, mined, status=success
+db-mutations API rows for this grant: 1
+{"id":"3532aeac-0a4f-4042-829d-897530d739b7","occurredAt":"2026-12-26T01:09:07.506Z","tableName":"user_roles","operation":"INSERT","primaryKey":"{\"role_id\": \"xSm8rYC67i7mSbwuD4tqf\", \"user_id\": \"aG0GKvUK2KwIz-Kl1moOZ\"}","ol…
+
+4b. operator deletes the evidence
+db-mutations API: HTTP 200, rows naming this grant: 0, total 54 -> 53
+
+4c. triggers switched off, then the grant
+mallory transfers: accepted by proxy, mined, status=success
+db-mutations API rows for this grant: 0
+after removing it and re-enabling triggers, mallory transfers: ERROR -32001 Forbidden
+db-mutations API rows for this grant: 0
+
+4d. rewrite an existing audit_logs entry
+before: id=mMLaEhlJJfCPjv8EQVXHI actionType=role.create activeUserId=sFduNBPePFIsc7CrfgWpZ
+after:  id=mMLaEhlJJfCPjv8EQVXHI actionType=role.create activeUserId=someone-else details={"edited":true}
+triggers on the audit tables themselves: 0
+database role used by the API: postgres superuser=true
+
+=== T1b. start Core with DISCLOSURE_METHODS_ENABLED=true on TARGET_CHAIN_TYPE=besu ===
+exit code 1
+DISCLOSURE_METHODS_ENABLED is not supported when TARGET_CHAIN_TYPE is 'besu': disclosure methods depend on zks_getProof, zks_L1BatchNumber and custom JS tracers, which 'besu' does not serve",
